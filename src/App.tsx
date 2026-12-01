@@ -74,6 +74,7 @@ export function App() {
       format: selectedFormat,
     })
       .then(setBooks)
+      .catch(() => {})
       .finally(() => setLoadingBooks(false));
   }, [searchQuery, selectedCategory, selectedAccess, selectedFormat]);
 

@@ -8,6 +8,14 @@ import type {
   ProfilePageResponse,
   UserProfile,
 } from '../types/publishing';
+import {
+  filterStaticBooks,
+  getStaticBookDetail,
+  getStaticCategories,
+  getStaticProvidersInfo,
+  getStaticTopAuthors,
+  getStaticUserProfile,
+} from '../utils/staticCatalogFallback';
 
 export interface BookFilters {
   q?: string;
@@ -50,13 +58,19 @@ export async function fetchBooks(filters: BookFilters = {}): Promise<BookItem[]>
   if (filters.format && filters.format !== 'All') params.set('format', filters.format);
   if (filters.author) params.set('author', filters.author);
 
-  const res = await fetch(`/api/books?${params.toString()}`, {
-    credentials: 'include',
-    headers: getSessionHeaders(),
-  });
-  if (!res.ok) throw new Error('Could not load documents');
-  const data = (await res.json()) as { books: BookItem[] };
-  return data.books;
+  try {
+    const res = await fetch(`/api/books?${params.toString()}`, {
+      credentials: 'include',
+      headers: getSessionHeaders(),
+    });
+    const data = await safeParseJson<{ books?: BookItem[] }>(res);
+    if (!res.ok || !data?.books) {
+      return filterStaticBooks(filters);
+    }
+    return data.books;
+  } catch {
+    return filterStaticBooks(filters);
+  }
 }
 
 export async function fetchBookDetail(
@@ -64,32 +78,55 @@ export async function fetchBookDetail(
   unlockKey?: string
 ): Promise<{ book: BookItem; previewPages: string[]; canEmbedPdf: boolean }> {
   const headers = getSessionHeaders(unlockKey ? { 'x-unlock-key': unlockKey } : {});
-  const res = await fetch(`/api/books/${encodeURIComponent(bookId)}`, {
-    credentials: 'include',
-    headers,
-  });
-  if (!res.ok) throw new Error('Could not load document details');
-  return (await res.json()) as { book: BookItem; previewPages: string[]; canEmbedPdf: boolean };
+  try {
+    const res = await fetch(`/api/books/${encodeURIComponent(bookId)}`, {
+      credentials: 'include',
+      headers,
+    });
+    const data = await safeParseJson<{
+      book?: BookItem;
+      previewPages?: string[];
+      canEmbedPdf?: boolean;
+    }>(res);
+    if (!res.ok || !data?.book) {
+      return getStaticBookDetail(bookId);
+    }
+    return {
+      book: data.book,
+      previewPages: data.previewPages || [data.book.excerpt],
+      canEmbedPdf: Boolean(data.canEmbedPdf),
+    };
+  } catch {
+    return getStaticBookDetail(bookId);
+  }
 }
 
 export async function fetchCategories(): Promise<CategorySummary[]> {
-  const res = await fetch('/api/categories', {
-    credentials: 'include',
-    headers: getSessionHeaders(),
-  });
-  if (!res.ok) throw new Error('Could not load categories');
-  const data = (await res.json()) as { categories: CategorySummary[] };
-  return data.categories;
+  try {
+    const res = await fetch('/api/categories', {
+      credentials: 'include',
+      headers: getSessionHeaders(),
+    });
+    const data = await safeParseJson<{ categories?: CategorySummary[] }>(res);
+    if (!res.ok || !data?.categories) return getStaticCategories();
+    return data.categories;
+  } catch {
+    return getStaticCategories();
+  }
 }
 
 export async function fetchTopAuthors(): Promise<AuthorRanking[]> {
-  const res = await fetch('/api/authors', {
-    credentials: 'include',
-    headers: getSessionHeaders(),
-  });
-  if (!res.ok) throw new Error('Could not load top authors');
-  const data = (await res.json()) as { authors: AuthorRanking[] };
-  return data.authors;
+  try {
+    const res = await fetch('/api/authors', {
+      credentials: 'include',
+      headers: getSessionHeaders(),
+    });
+    const data = await safeParseJson<{ authors?: AuthorRanking[] }>(res);
+    if (!res.ok || !data?.authors) return getStaticTopAuthors();
+    return data.authors;
+  } catch {
+    return getStaticTopAuthors();
+  }
 }
 
 export async function uploadBook(formData: FormData): Promise<{
@@ -191,9 +228,14 @@ export async function fetchCurrentUser(): Promise<AuthUser | null> {
 }
 
 export async function fetchOAuthProviders(): Promise<OAuthProvidersInfo> {
-  const res = await fetch('/api/auth/providers', { credentials: 'include' });
-  if (!res.ok) throw new Error('Failed to fetch OAuth configuration');
-  return (await res.json()) as OAuthProvidersInfo;
+  try {
+    const res = await fetch('/api/auth/providers', { credentials: 'include' });
+    const data = await safeParseJson<OAuthProvidersInfo>(res);
+    if (!res.ok || !data?.domain) return getStaticProvidersInfo();
+    return data;
+  } catch {
+    return getStaticProvidersInfo();
+  }
 }
 
 export async function getOAuthAuthorizeUrl(
@@ -268,12 +310,21 @@ export async function fetchAccountLibrary(): Promise<AccountLibraryResponse> {
 }
 
 export async function fetchUserProfile(username: string): Promise<ProfilePageResponse> {
-  const res = await fetch(`/api/profiles/${encodeURIComponent(username)}`, {
-    credentials: 'include',
-    headers: getSessionHeaders(),
-  });
-  if (!res.ok) throw new Error('Profile not found');
-  return (await res.json()) as ProfilePageResponse;
+  try {
+    const res = await fetch(`/api/profiles/${encodeURIComponent(username)}`, {
+      credentials: 'include',
+      headers: getSessionHeaders(),
+    });
+    const data = await safeParseJson<ProfilePageResponse>(res);
+    if (res.ok && data?.profile) return data;
+    const staticProfile = getStaticUserProfile(username);
+    if (staticProfile) return staticProfile;
+    throw new Error('Profile not found');
+  } catch {
+    const staticProfile = getStaticUserProfile(username);
+    if (staticProfile) return staticProfile;
+    throw new Error('Profile not found');
+  }
 }
 
 export async function fetchMyProfile(): Promise<UserProfile> {

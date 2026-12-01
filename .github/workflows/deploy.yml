@@ -86,8 +86,8 @@ jobs:
           retention-days: 14
 
   deploy-pages:
-    name: Deploy Static Frontend to GitHub Pages (Optional)
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.ENABLE_GH_PAGES == 'true'
+    name: Deploy to GitHub Pages (calligr.cc.cd)
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch'
     needs: build
     runs-on: ubuntu-latest
     environment:
@@ -95,15 +95,22 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
 
     steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
       - name: Download build artifact
         uses: actions/download-artifact@v4
         with:
           name: calligr-webapp-bundle
           path: deploy-bundle
 
-      - name: Add custom domain CNAME and SPA fallback
+      - name: Add custom domain CNAME and SPA 404 fallback
         run: |
-          echo "calligr.cc.cd" > deploy-bundle/dist/CNAME
+          if [ -f CNAME ]; then
+            cp CNAME deploy-bundle/dist/CNAME
+          else
+            echo "calligr.cc.cd" > deploy-bundle/dist/CNAME
+          fi
           cp deploy-bundle/dist/index.html deploy-bundle/dist/404.html
 
       - name: Setup Pages
