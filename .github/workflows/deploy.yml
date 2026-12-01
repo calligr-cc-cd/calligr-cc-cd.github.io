@@ -1,0 +1,119 @@
+name: Build & Deploy Calligr
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: calligr-deploy-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Typecheck, Build & Smoke Test
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install dependencies
+        run: npm install
+
+      - name: TypeScript typecheck
+        run: npm run lint
+
+      - name: Build production client bundle
+        run: npm run build
+
+      - name: Smoke test production Express server
+        env:
+          NODE_ENV: production
+          PORT: '3000'
+          APP_URL: https://calligr.cc.cd
+          OAUTH_CALLBACK_BASE_URL: https://calligr.cc.cd
+          OAUTH_CALLBACK_PATH: /auth/callback
+          SESSION_SECRET: ${{ secrets.SESSION_SECRET || 'ci-smoke-test-secret' }}
+          GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+          GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+          GITHUB_CLIENT_ID: ${{ secrets.GITHUB_CLIENT_ID }}
+          GITHUB_CLIENT_SECRET: ${{ secrets.GITHUB_CLIENT_SECRET }}
+        run: |
+          npm start &
+          SERVER_PID=$!
+          trap "kill $SERVER_PID || true" EXIT
+
+          for i in $(seq 1 20); do
+            if curl -sf http://127.0.0.1:3000/api/auth/providers >/dev/null; then
+              break
+            fi
+            sleep 1
+          done
+
+          curl -sf http://127.0.0.1:3000/ | grep -q "Calligr"
+          curl -sf http://127.0.0.1:3000/api/books >/dev/null
+          curl -sf http://127.0.0.1:3000/api/auth/providers >/dev/null
+          curl -sf http://127.0.0.1:3000/privacy >/dev/null
+          curl -sf http://127.0.0.1:3000/terms >/dev/null
+          echo "Production build & server smoke tests passed."
+
+      - name: Prepare deployment bundle
+        run: |
+          mkdir -p deploy-bundle
+          cp -r dist server public package.json tsconfig.json vite.config.ts server.ts deploy-bundle/
+          if [ -d files ]; then cp -r files deploy-bundle/; fi
+
+      - name: Upload Calligr build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: calligr-webapp-bundle
+          path: deploy-bundle
+          retention-days: 14
+
+  deploy-pages:
+    name: Deploy Static Frontend to GitHub Pages (Optional)
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.ENABLE_GH_PAGES == 'true'
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+
+    steps:
+      - name: Download build artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: calligr-webapp-bundle
+          path: deploy-bundle
+
+      - name: Add custom domain CNAME and SPA fallback
+        run: |
+          echo "calligr.cc.cd" > deploy-bundle/dist/CNAME
+          cp deploy-bundle/dist/index.html deploy-bundle/dist/404.html
+
+      - name: Setup Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: deploy-bundle/dist
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
