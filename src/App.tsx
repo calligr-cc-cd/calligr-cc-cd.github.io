@@ -9,6 +9,7 @@ import { PublicLibraryPage } from './pages/PublicLibraryPage';
 import { TopAuthorsPage } from './pages/TopAuthorsPage';
 import { UploadStudioPage } from './pages/UploadStudioPage';
 import { UserProfilePage } from './pages/UserProfilePage';
+import { LegalPage } from './pages/LegalPage';
 import {
   fetchBooks,
   fetchCategories,
@@ -25,6 +26,8 @@ function parseLocationRoute(): { route: PageRoute; profileUsername: string } {
   if (path === 'copyright') return { route: 'copyright', profileUsername: '' };
   if (path === 'upload') return { route: 'upload', profileUsername: '' };
   if (path === 'account') return { route: 'account', profileUsername: '' };
+  if (path === 'privacy') return { route: 'privacy', profileUsername: '' };
+  if (path === 'terms') return { route: 'terms', profileUsername: '' };
 
   const cleanUsername = path.replace(/^@+/, '').split('/')[0];
   return { route: 'profile', profileUsername: cleanUsername };
@@ -202,6 +205,14 @@ export function App() {
             onOpenProfile={handleOpenProfile}
             onProfileUpdated={handleOpenProfile}
           />
+        )}
+
+        {activeRoute === 'privacy' && (
+          <LegalPage mode="privacy" onNavigate={handleNavigate} />
+        )}
+
+        {activeRoute === 'terms' && (
+          <LegalPage mode="terms" onNavigate={handleNavigate} />
         )}
       </main>
 

@@ -6,7 +6,9 @@ export type PageRoute =
   | 'copyright'
   | 'upload'
   | 'account'
-  | 'profile';
+  | 'profile'
+  | 'privacy'
+  | 'terms';
 
 export type BookVisibility = 'public' | 'paid' | 'private';
 

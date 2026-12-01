@@ -9,19 +9,30 @@ const SESSION_SECRET =
 const APP_NAME = 'Calligr';
 const HOMEPAGE_URL = 'https://calligr.cc.cd';
 const APP_DESCRIPTION = 'Write it. Publish it. Own it. Trade it.';
-const DEFAULT_OAUTH_CALLBACK_BASE = 'https://cc.cd';
+const DEFAULT_OAUTH_CALLBACK_BASE = 'https://calligr.cc.cd';
 const DEFAULT_OAUTH_CALLBACK_PATH = '/auth/callback';
 
 function getOAuthCallbackUrl(): string {
   const explicitFull = process.env.OAUTH_REDIRECT_URI?.trim();
   if (explicitFull) return explicitFull.replace(/\/+$/, '');
-  const base = (process.env.OAUTH_CALLBACK_BASE_URL?.trim() || DEFAULT_OAUTH_CALLBACK_BASE).replace(
+  const rawBase = (process.env.OAUTH_CALLBACK_BASE_URL?.trim() || DEFAULT_OAUTH_CALLBACK_BASE).replace(
     /\/+$/,
     ''
   );
   const pathPart = process.env.OAUTH_CALLBACK_PATH?.trim() || DEFAULT_OAUTH_CALLBACK_PATH;
-  const normalizedPath = pathPart.startsWith('/') ? pathPart : `/${pathPart}`;
-  return `${base}${normalizedPath}`;
+  const normalizedPath = (pathPart.startsWith('/') ? pathPart : `/${pathPart}`).replace(
+    /\/+$/,
+    ''
+  );
+
+  // Deduplicate if OAUTH_CALLBACK_BASE_URL already ends with the callback path
+  if (
+    rawBase.toLowerCase().endsWith(normalizedPath.toLowerCase()) ||
+    /\/auth\/(google\/|github\/)?callback$/i.test(rawBase)
+  ) {
+    return rawBase;
+  }
+  return `${rawBase}${normalizedPath}`;
 }
 
 function signPayload(payload: object): string {
@@ -395,7 +406,9 @@ export function registerAuthRoutes(app: Express): void {
   };
 
   // Unified OAuth callback route (/auth/callback) for both GitHub and Google
-  app.get(['/auth/callback', '/auth/callback/'], async (req, res) => {
+  app.get(
+    ['/auth/callback', '/auth/callback/', '/auth/callback/auth/callback', '/auth/callback/auth/callback/'],
+    async (req, res) => {
     const oauthError = req.query.error_description || req.query.error;
     if (oauthError) {
       res.status(400).send(renderPopupErrorHtml(String(oauthError)));

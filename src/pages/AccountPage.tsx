@@ -315,7 +315,7 @@ export function AccountPage({
                     <p>Application Name: {providers?.appName || 'Calligr'}</p>
                     <p>Homepage URL: {providers?.homepageUrl || 'https://calligr.cc.cd'}</p>
                     <p>Description: {providers?.description || 'Write it. Publish it. Own it. Trade it.'}</p>
-                    <p>Callback URL: {configGuide.callbackUrl || 'https://cc.cd/auth/callback'}</p>
+                    <p>Callback URL: {configGuide.callbackUrl || 'https://calligr.cc.cd/auth/callback'}</p>
                   </div>
                 </div>
               )}
@@ -325,7 +325,7 @@ export function AccountPage({
           <div className="pt-4 border-t border-stone-200 text-center text-xs text-zinc-500 space-y-1">
             <p>
               {providers?.appName || 'Calligr'} · {providers?.homepageUrl || 'https://calligr.cc.cd'} · Callback:{' '}
-              <code className="font-mono">{providers?.oauthCallbackUrl || 'https://cc.cd/auth/callback'}</code>
+              <code className="font-mono">{providers?.oauthCallbackUrl || 'https://calligr.cc.cd/auth/callback'}</code>
             </p>
             <p>Need help? Contact support-calligr@v.cd</p>
           </div>

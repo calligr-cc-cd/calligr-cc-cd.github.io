@@ -222,7 +222,7 @@ export async function getOAuthAuthorizeUrl(
         provider === 'google'
           ? ['GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET']
           : ['GITHUB_CLIENT_ID', 'GITHUB_CLIENT_SECRET'],
-      callbackUrl: 'https://cc.cd/auth/callback',
+      callbackUrl: 'https://calligr.cc.cd/auth/callback',
     };
   }
   return data;

@@ -273,6 +273,8 @@ export function registerProfileRoutes(app: Express): void {
         'copyright',
         'upload',
         'account',
+        'privacy',
+        'terms',
         'api',
         'auth',
         'files',
