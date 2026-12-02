@@ -27,6 +27,15 @@ export interface BookFilters {
 
 const TEMP_TOKEN_KEY = 'calligr_session_token';
 
+export function saveSessionToken(token: string): void {
+  if (!token) return;
+  try {
+    sessionStorage.setItem(TEMP_TOKEN_KEY, token);
+  } catch {
+    // Ignore storage access restrictions
+  }
+}
+
 function getSessionHeaders(extra: Record<string, string> = {}): Record<string, string> {
   const headers: Record<string, string> = { ...extra };
   try {
@@ -242,32 +251,99 @@ export async function getOAuthAuthorizeUrl(
   provider: 'google' | 'github'
 ): Promise<{
   configured?: boolean;
+  staticHost?: boolean;
   url?: string;
   error?: string;
   callbackUrl?: string;
   missingVars?: string[];
 }> {
-  const res = await fetch(`/api/auth/${provider}/url`, { credentials: 'include' });
-  const data = await safeParseJson<{
-    configured?: boolean;
-    url?: string;
-    error?: string;
-    callbackUrl?: string;
-    missingVars?: string[];
-  }>(res);
+  try {
+    const res = await fetch(`/api/auth/${provider}/url`, { credentials: 'include' });
+    const data = await safeParseJson<{
+      configured?: boolean;
+      url?: string;
+      error?: string;
+      callbackUrl?: string;
+      missingVars?: string[];
+    }>(res);
 
-  if (!data) {
+    if (!data) {
+      return {
+        configured: false,
+        staticHost: true,
+        error:
+          'This site is currently running on static hosting without the Calligr Node.js server. Google and GitHub OAuth sign-in require the Calligr Express backend (server.ts) to exchange client secrets securely.',
+        callbackUrl: 'https://calligr.cc.cd/auth/callback',
+      };
+    }
+    return data;
+  } catch {
     return {
       configured: false,
-      error: `${provider === 'google' ? 'Google' : 'GitHub'} OAuth is not configured on this server yet.`,
-      missingVars:
-        provider === 'google'
-          ? ['GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET']
-          : ['GITHUB_CLIENT_ID', 'GITHUB_CLIENT_SECRET'],
+      staticHost: true,
+      error:
+        'Could not reach the Calligr OAuth backend server. Google and GitHub sign-in require the Node.js backend (server.ts).',
       callbackUrl: 'https://calligr.cc.cd/auth/callback',
     };
   }
-  return data;
+}
+
+export async function exchangeOAuthCode(payload: {
+  code: string;
+  state?: string;
+  iss?: string;
+}): Promise<{
+  ok: boolean;
+  staticHost?: boolean;
+  user?: AuthUser;
+  sessionToken?: string;
+  error?: string;
+}> {
+  try {
+    const res = await fetch('/api/auth/oauth/exchange', {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const data = await safeParseJson<{
+      ok?: boolean;
+      user?: AuthUser;
+      sessionToken?: string;
+      error?: string;
+    }>(res);
+
+    if (!data) {
+      return {
+        ok: false,
+        staticHost: true,
+        error:
+          'Static GitHub Pages cannot exchange OAuth authorization codes directly because the Node.js backend (server.ts) is not running on this host.',
+      };
+    }
+
+    if (!res.ok || !data.ok || !data.user) {
+      return {
+        ok: false,
+        error: data.error || 'Could not complete OAuth sign-in.',
+      };
+    }
+
+    if (data.sessionToken) {
+      saveSessionToken(data.sessionToken);
+    }
+    return {
+      ok: true,
+      user: data.user,
+      sessionToken: data.sessionToken,
+    };
+  } catch {
+    return {
+      ok: false,
+      staticHost: true,
+      error: 'Could not connect to the Calligr backend server to complete sign-in.',
+    };
+  }
 }
 
 export async function loginAsTempUser(): Promise<AuthUser> {

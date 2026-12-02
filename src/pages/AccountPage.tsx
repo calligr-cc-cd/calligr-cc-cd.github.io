@@ -123,11 +123,13 @@ export function AccountPage({
     try {
       const result = await getOAuthAuthorizeUrl(provider);
       if (!result.url) {
-        setConfigGuide({
-          provider: provider === 'google' ? 'Google' : 'GitHub',
-          callbackUrl: result.callbackUrl || '',
-          missingVars: result.missingVars || [],
-        });
+        if (!result.staticHost && result.missingVars && result.missingVars.length > 0) {
+          setConfigGuide({
+            provider: provider === 'google' ? 'Google' : 'GitHub',
+            callbackUrl: result.callbackUrl || '',
+            missingVars: result.missingVars,
+          });
+        }
         setAuthError(result.error || `${provider} OAuth is not configured yet.`);
         return;
       }

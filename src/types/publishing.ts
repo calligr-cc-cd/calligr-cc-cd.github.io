@@ -6,6 +6,7 @@ export type PageRoute =
   | 'copyright'
   | 'upload'
   | 'account'
+  | 'auth-callback'
   | 'profile'
   | 'privacy'
   | 'terms';
@@ -102,6 +103,7 @@ export interface OAuthProvidersInfo {
   oauthCallbackUrl?: string;
   googleCallbackUrl: string;
   githubCallbackUrl: string;
+  staticHost?: boolean;
 }
 
 export interface AccountLibraryResponse {

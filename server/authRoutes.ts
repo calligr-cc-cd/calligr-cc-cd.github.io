@@ -128,7 +128,8 @@ function verifyOAuthState(
   return parsed;
 }
 
-function renderPopupSuccessHtml(provider: 'google' | 'github'): string {
+function renderPopupSuccessHtml(provider: 'google' | 'github', sessionToken: string): string {
+  const safeToken = JSON.stringify(sessionToken);
   return `<!doctype html>
 <html lang="en">
   <head><meta charset="utf-8" /><title>Calligr Sign-In</title></head>
@@ -136,7 +137,7 @@ function renderPopupSuccessHtml(provider: 'google' | 'github'): string {
     <p>Authentication with ${provider === 'google' ? 'Google' : 'GitHub'} completed. Returning to Calligr...</p>
     <script>
       if (window.opener) {
-        window.opener.postMessage({ type: 'OAUTH_AUTH_SUCCESS', provider: '${provider}' }, '*');
+        window.opener.postMessage({ type: 'OAUTH_AUTH_SUCCESS', provider: '${provider}', sessionToken: ${safeToken} }, '*');
         window.close();
       } else {
         window.location.href = '/account';
@@ -236,58 +237,76 @@ export function registerAuthRoutes(app: Express): void {
     res.json({ url: `https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}` });
   });
 
+  async function completeGoogleOAuth(
+    code: string,
+    redirectUri: string
+  ): Promise<{ user?: AuthenticatedUser; error?: string; status?: number }> {
+    const clientId = process.env.GOOGLE_CLIENT_ID;
+    const clientSecret = process.env.GOOGLE_CLIENT_SECRET;
+    if (!clientId || !clientSecret) {
+      return { error: 'Google OAuth credentials are not configured.', status: 400 };
+    }
+
+    const tokenRes = await fetch('https://oauth2.googleapis.com/token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        code,
+        client_id: clientId,
+        client_secret: clientSecret,
+        redirect_uri: redirectUri,
+        grant_type: 'authorization_code',
+      }),
+    });
+    const tokenJson = (await tokenRes.json()) as { access_token?: string; error?: string };
+    if (!tokenJson.access_token) {
+      return { error: tokenJson.error || 'Token exchange failed.', status: 400 };
+    }
+
+    const profileRes = await fetch('https://www.googleapis.com/oauth2/v2/userinfo', {
+      headers: { Authorization: `Bearer ${tokenJson.access_token}` },
+    });
+    const profile = (await profileRes.json()) as {
+      id: string;
+      name?: string;
+      email?: string;
+      picture?: string;
+    };
+
+    return {
+      user: {
+        id: `google_${profile.id}`,
+        provider: 'google',
+        name: profile.name || profile.email || 'Google Author',
+        email: profile.email || '',
+        avatarUrl: profile.picture || '',
+      },
+    };
+  }
+
   // Google OAuth Callback handler
   const handleGoogleCallback = async (req: Request, res: Response) => {
     const code = req.query.code as string | undefined;
     const stateRaw = req.query.state as string | undefined;
     const verifiedState = verifyOAuthState(stateRaw, 'google');
-    const clientId = process.env.GOOGLE_CLIENT_ID;
-    const clientSecret = process.env.GOOGLE_CLIENT_SECRET;
 
-    if (!code || !verifiedState || !clientId || !clientSecret) {
+    if (!code || !verifiedState) {
       res.status(400).send(renderPopupErrorHtml('Invalid or expired Google OAuth session state.'));
       return;
     }
 
     try {
       const redirectUri = verifiedState.redirectUri || getOAuthCallbackUrl();
-      const tokenRes = await fetch('https://oauth2.googleapis.com/token', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        body: new URLSearchParams({
-          code,
-          client_id: clientId,
-          client_secret: clientSecret,
-          redirect_uri: redirectUri,
-          grant_type: 'authorization_code',
-        }),
-      });
-      const tokenJson = (await tokenRes.json()) as { access_token?: string; error?: string };
-      if (!tokenJson.access_token) {
-        res.status(400).send(renderPopupErrorHtml(tokenJson.error || 'Token exchange failed.'));
+      const result = await completeGoogleOAuth(code, redirectUri);
+      if (!result.user) {
+        res
+          .status(result.status || 400)
+          .send(renderPopupErrorHtml(result.error || 'Google OAuth failed.'));
         return;
       }
 
-      const profileRes = await fetch('https://www.googleapis.com/oauth2/v2/userinfo', {
-        headers: { Authorization: `Bearer ${tokenJson.access_token}` },
-      });
-      const profile = (await profileRes.json()) as {
-        id: string;
-        name?: string;
-        email?: string;
-        picture?: string;
-      };
-
-      const user: AuthenticatedUser = {
-        id: `google_${profile.id}`,
-        provider: 'google',
-        name: profile.name || profile.email || 'Google Author',
-        email: profile.email || '',
-        avatarUrl: profile.picture || '',
-      };
-
-      setSessionCookie(res, user);
-      res.send(renderPopupSuccessHtml('google'));
+      const sessionToken = setSessionCookie(res, result.user);
+      res.send(renderPopupSuccessHtml('google', sessionToken));
     } catch {
       res.status(500).send(renderPopupErrorHtml('Failed to verify Google profile.'));
     }
@@ -319,116 +338,174 @@ export function registerAuthRoutes(app: Express): void {
     res.json({ url: `https://github.com/login/oauth/authorize?${params.toString()}` });
   });
 
-  // GitHub OAuth Callback handler
-  const handleGithubCallback = async (req: Request, res: Response) => {
-    const code = req.query.code as string | undefined;
-    const stateRaw = req.query.state as string | undefined;
-    const verifiedState = verifyOAuthState(stateRaw, 'github');
+  async function completeGithubOAuth(
+    code: string,
+    redirectUri: string
+  ): Promise<{ user?: AuthenticatedUser; error?: string; status?: number }> {
     const clientId = process.env.GITHUB_CLIENT_ID;
     const clientSecret = process.env.GITHUB_CLIENT_SECRET;
-
-    if (!code || !verifiedState || !clientId || !clientSecret) {
-      res.status(400).send(renderPopupErrorHtml('Invalid or expired GitHub OAuth session state.'));
-      return;
+    if (!clientId || !clientSecret) {
+      return { error: 'GitHub OAuth credentials are not configured.', status: 400 };
     }
 
-    try {
-      const redirectUri = verifiedState.redirectUri || getOAuthCallbackUrl();
-      const tokenRes = await fetch('https://github.com/login/oauth/access_token', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Accept: 'application/json',
-        },
-        body: JSON.stringify({
-          client_id: clientId,
-          client_secret: clientSecret,
-          code,
-          redirect_uri: redirectUri,
-        }),
-      });
-      const tokenJson = (await tokenRes.json()) as { access_token?: string; error?: string };
-      if (!tokenJson.access_token) {
-        res.status(400).send(renderPopupErrorHtml(tokenJson.error || 'GitHub token exchange failed.'));
-        return;
-      }
+    const tokenRes = await fetch('https://github.com/login/oauth/access_token', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      },
+      body: JSON.stringify({
+        client_id: clientId,
+        client_secret: clientSecret,
+        code,
+        redirect_uri: redirectUri,
+      }),
+    });
+    const tokenJson = (await tokenRes.json()) as {
+      access_token?: string;
+      error?: string;
+      error_description?: string;
+    };
+    if (!tokenJson.access_token) {
+      return {
+        error: tokenJson.error_description || tokenJson.error || 'GitHub token exchange failed.',
+        status: 400,
+      };
+    }
 
-      const profileRes = await fetch('https://api.github.com/user', {
+    const profileRes = await fetch('https://api.github.com/user', {
+      headers: {
+        Authorization: `Bearer ${tokenJson.access_token}`,
+        Accept: 'application/vnd.github+json',
+        'User-Agent': 'Calligr-App',
+      },
+    });
+    const profile = (await profileRes.json()) as {
+      id: number;
+      login: string;
+      name?: string;
+      email?: string;
+      avatar_url?: string;
+      html_url?: string;
+    };
+
+    let email = profile.email || '';
+    if (!email) {
+      const emailRes = await fetch('https://api.github.com/user/emails', {
         headers: {
           Authorization: `Bearer ${tokenJson.access_token}`,
           Accept: 'application/vnd.github+json',
           'User-Agent': 'Calligr-App',
         },
       });
-      const profile = (await profileRes.json()) as {
-        id: number;
-        login: string;
-        name?: string;
-        email?: string;
-        avatar_url?: string;
-        html_url?: string;
-      };
-
-      let email = profile.email || '';
-      if (!email) {
-        const emailRes = await fetch('https://api.github.com/user/emails', {
-          headers: {
-            Authorization: `Bearer ${tokenJson.access_token}`,
-            Accept: 'application/vnd.github+json',
-            'User-Agent': 'Calligr-App',
-          },
-        });
-        if (emailRes.ok) {
-          const emails = (await emailRes.json()) as Array<{
-            email: string;
-            primary: boolean;
-            verified: boolean;
-          }>;
-          const primary = emails.find((e) => e.primary) || emails[0];
-          email = primary?.email || '';
-        }
+      if (emailRes.ok) {
+        const emails = (await emailRes.json()) as Array<{
+          email: string;
+          primary: boolean;
+          verified: boolean;
+        }>;
+        const primary = emails.find((e) => e.primary) || emails[0];
+        email = primary?.email || '';
       }
+    }
 
-      const user: AuthenticatedUser = {
+    return {
+      user: {
         id: `github_${profile.id}`,
         provider: 'github',
         name: profile.name || profile.login || 'GitHub Author',
         email,
         avatarUrl: profile.avatar_url || '',
         profileUrl: profile.html_url,
-      };
+      },
+    };
+  }
 
-      setSessionCookie(res, user);
-      res.send(renderPopupSuccessHtml('github'));
+  // GitHub OAuth Callback handler
+  const handleGithubCallback = async (req: Request, res: Response) => {
+    const code = req.query.code as string | undefined;
+    const stateRaw = req.query.state as string | undefined;
+    const verifiedState = verifyOAuthState(stateRaw, 'github');
+
+    if (!code || !verifiedState) {
+      res.status(400).send(renderPopupErrorHtml('Invalid or expired GitHub OAuth session state.'));
+      return;
+    }
+
+    try {
+      const redirectUri = verifiedState.redirectUri || getOAuthCallbackUrl();
+      const result = await completeGithubOAuth(code, redirectUri);
+      if (!result.user) {
+        res
+          .status(result.status || 400)
+          .send(renderPopupErrorHtml(result.error || 'GitHub OAuth failed.'));
+        return;
+      }
+
+      const sessionToken = setSessionCookie(res, result.user);
+      res.send(renderPopupSuccessHtml('github', sessionToken));
     } catch {
       res.status(500).send(renderPopupErrorHtml('Failed to verify GitHub profile.'));
     }
   };
 
+  // Client-bridge OAuth exchange endpoint (used when /auth/callback is served by static host / SPA)
+  app.post('/api/auth/oauth/exchange', async (req, res) => {
+    const code = typeof req.body?.code === 'string' ? req.body.code.trim() : '';
+    const stateRaw = typeof req.body?.state === 'string' ? req.body.state.trim() : '';
+
+    const verified = verifyOAuthState(stateRaw);
+    if (!code || !verified) {
+      res.status(400).json({ error: 'Invalid or expired OAuth session state.' });
+      return;
+    }
+
+    try {
+      const redirectUri = verified.redirectUri || getOAuthCallbackUrl();
+      const result =
+        verified.provider === 'google'
+          ? await completeGoogleOAuth(code, redirectUri)
+          : await completeGithubOAuth(code, redirectUri);
+
+      if (!result.user) {
+        res.status(result.status || 400).json({ error: result.error || 'OAuth exchange failed.' });
+        return;
+      }
+
+      const sessionToken = setSessionCookie(res, result.user);
+      res.json({ ok: true, user: result.user, sessionToken });
+    } catch {
+      res.status(500).json({ error: 'Failed to complete OAuth sign-in.' });
+    }
+  });
+
   // Unified OAuth callback route (/auth/callback) for both GitHub and Google
   app.get(
     ['/auth/callback', '/auth/callback/', '/auth/callback/auth/callback', '/auth/callback/auth/callback/'],
     async (req, res) => {
-    const oauthError = req.query.error_description || req.query.error;
-    if (oauthError) {
-      res.status(400).send(renderPopupErrorHtml(String(oauthError)));
-      return;
-    }
+      const oauthError = req.query.error_description || req.query.error;
+      if (oauthError) {
+        res.status(400).send(renderPopupErrorHtml(String(oauthError)));
+        return;
+      }
 
-    const stateRaw = req.query.state as string | undefined;
-    const verified = verifyOAuthState(stateRaw);
-    if (!verified) {
-      res.status(400).send(renderPopupErrorHtml('Invalid or expired OAuth state at /auth/callback.'));
-      return;
-    }
+      const stateRaw = req.query.state as string | undefined;
+      const verified = verifyOAuthState(stateRaw);
+      if (!verified) {
+        res
+          .status(400)
+          .send(renderPopupErrorHtml('Invalid or expired OAuth state at /auth/callback.'));
+        return;
+      }
 
-    if (verified.provider === 'google') {
-      await handleGoogleCallback(req, res);
-      return;
-    }
+      if (verified.provider === 'google') {
+        await handleGoogleCallback(req, res);
+        return;
+      }
 
-    await handleGithubCallback(req, res);
-  });
+      await handleGithubCallback(req, res);
+    }
+  );
 
   // Provider-specific legacy callback routes also supported
   app.get(['/auth/google/callback', '/auth/google/callback/'], handleGoogleCallback);

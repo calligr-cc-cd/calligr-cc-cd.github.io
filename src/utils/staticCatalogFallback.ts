@@ -432,5 +432,6 @@ export function getStaticProvidersInfo(): OAuthProvidersInfo {
     oauthCallbackUrl: 'https://calligr.cc.cd/auth/callback',
     googleCallbackUrl: 'https://calligr.cc.cd/auth/callback',
     githubCallbackUrl: 'https://calligr.cc.cd/auth/callback',
+    staticHost: true,
   };
 }

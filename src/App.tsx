@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { DocumentReaderModal } from './components/DocumentReaderModal';
 import { Navbar } from './components/Navbar';
 import { AccountPage } from './pages/AccountPage';
+import { AuthCallbackPage } from './pages/AuthCallbackPage';
 import { CategoriesPage } from './pages/CategoriesPage';
 import { CopyrightPage } from './pages/CopyrightPage';
 import { HomePage } from './pages/HomePage';
@@ -11,9 +12,11 @@ import { UploadStudioPage } from './pages/UploadStudioPage';
 import { UserProfilePage } from './pages/UserProfilePage';
 import { LegalPage } from './pages/LegalPage';
 import {
+  exchangeOAuthCode,
   fetchBooks,
   fetchCategories,
   fetchCurrentUser,
+  saveSessionToken,
 } from './services/calligrApi';
 import type { AuthUser, BookItem, PageRoute } from './types/publishing';
 
@@ -28,6 +31,15 @@ function parseLocationRoute(): { route: PageRoute; profileUsername: string } {
   if (path === 'account') return { route: 'account', profileUsername: '' };
   if (path === 'privacy') return { route: 'privacy', profileUsername: '' };
   if (path === 'terms') return { route: 'terms', profileUsername: '' };
+  if (
+    path === 'auth/callback' ||
+    path === 'auth/callback/auth/callback' ||
+    path === 'auth/google/callback' ||
+    path === 'auth/github/callback' ||
+    path === 'auth'
+  ) {
+    return { route: 'auth-callback', profileUsername: '' };
+  }
 
   const cleanUsername = path.replace(/^@+/, '').split('/')[0];
   return { route: 'profile', profileUsername: cleanUsername };
@@ -100,18 +112,65 @@ export function App() {
     return () => window.removeEventListener('popstate', onPopState);
   }, []);
 
-  // Listen for OAuth popup postMessage completion
+  // Listen for OAuth popup postMessage completion or code-exchange bridge
   useEffect(() => {
-    const handleMessage = (event: MessageEvent) => {
+    const isAllowedOrigin = (origin: string): boolean => {
+      if (!origin) return false;
+      if (origin === window.location.origin) return true;
+      if (origin === 'https://calligr.cc.cd' || origin === 'https://www.calligr.cc.cd') {
+        return true;
+      }
+      if (origin.endsWith('.run.app')) return true;
+      if (origin.startsWith('http://localhost') || origin.startsWith('http://127.0.0.1')) {
+        return true;
+      }
+      return false;
+    };
+
+    const handleMessage = async (event: MessageEvent) => {
       const origin = event.origin || '';
-      if (!origin.endsWith('.run.app') && !origin.includes('localhost')) {
+      if (!isAllowedOrigin(origin)) {
         return;
       }
+
       if (event.data?.type === 'OAUTH_AUTH_SUCCESS') {
+        if (typeof event.data.sessionToken === 'string') {
+          saveSessionToken(event.data.sessionToken);
+        }
         loadUser();
         loadBooks();
+        return;
+      }
+
+      if (event.data?.type === 'CALLIGR_OAUTH_CODE' && typeof event.data.code === 'string') {
+        const result = await exchangeOAuthCode({
+          code: event.data.code,
+          state: typeof event.data.state === 'string' ? event.data.state : undefined,
+          iss: typeof event.data.iss === 'string' ? event.data.iss : undefined,
+        });
+
+        try {
+          if (event.source && 'postMessage' in event.source) {
+            (event.source as Window).postMessage(
+              {
+                type: 'CALLIGR_OAUTH_EXCHANGE_DONE',
+                ok: result.ok,
+                error: result.error,
+              },
+              event.origin || '*'
+            );
+          }
+        } catch {
+          // Ignore popup reply errors
+        }
+
+        if (result.ok) {
+          loadUser();
+          loadBooks();
+        }
       }
     };
+
     window.addEventListener('message', handleMessage);
     return () => window.removeEventListener('message', handleMessage);
   }, [loadUser, loadBooks]);
@@ -196,6 +255,16 @@ export function App() {
             onNavigate={handleNavigate}
             onOpenBook={setActiveBook}
             onOpenProfile={handleOpenProfile}
+          />
+        )}
+
+        {activeRoute === 'auth-callback' && (
+          <AuthCallbackPage
+            onAuthSuccess={() => {
+              loadUser();
+              loadBooks();
+            }}
+            onNavigate={handleNavigate}
           />
         )}
 
